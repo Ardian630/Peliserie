@@ -1,12 +1,12 @@
 import { createSpaceId, SpaceId } from '../../domain/value-objects/space-id';
-import { SpaceStorage } from '../ports/space-storage';
+import { SpaceRepository } from '../ports/space-repository';
 
 export class JoinSpace {
-  constructor(private readonly storage: SpaceStorage) {}
+  constructor(private readonly repository: SpaceRepository) {}
 
-  execute(rawSpaceId: string): SpaceId {
+  async execute(rawSpaceId: string, userId: string, displayName: string): Promise<SpaceId> {
     const spaceId = createSpaceId(rawSpaceId);
-    this.storage.setSpaceId(spaceId);
+    await this.repository.joinSpace(spaceId, userId, displayName);
     return spaceId;
   }
 }

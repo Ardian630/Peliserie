@@ -1,6 +1,6 @@
-import { createContext, ReactNode, useCallback, useContext, useMemo, useState } from 'react';
-import { ProfileStorage } from '../../../application/ports/profile-storage';
-import { SpaceStorage } from '../../../application/ports/space-storage';
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { AuthGateway, AuthUser } from '../../../application/ports/auth-gateway';
+import { SpaceSummary } from '../../../application/ports/space-repository';
 import { AddItemFromCatalog } from '../../../application/use-cases/add-item-from-catalog';
 import { AddManualItem } from '../../../application/use-cases/add-manual-item';
 import { CreateSpace } from '../../../application/use-cases/create-space';
@@ -10,23 +10,19 @@ import { ExportItems } from '../../../application/use-cases/export-items';
 import { ImportItems } from '../../../application/use-cases/import-items';
 import { JoinSpace } from '../../../application/use-cases/join-space';
 import { ListItems } from '../../../application/use-cases/list-items';
+import { ListUserSpaces } from '../../../application/use-cases/list-user-spaces';
 import { MoveItemStatus } from '../../../application/use-cases/move-item-status';
 import { RateItem } from '../../../application/use-cases/rate-item';
 import { SearchCatalog } from '../../../application/use-cases/search-catalog';
-import { SetProfileName } from '../../../application/use-cases/set-profile-name';
 import { SubscribeToChanges } from '../../../application/use-cases/subscribe-to-changes';
 import { UpdateProgress } from '../../../application/use-cases/update-progress';
 import { SpaceId } from '../../../domain/value-objects/space-id';
 
-export interface OnboardingServices {
-  readonly spaceStorage: SpaceStorage;
-  readonly profileStorage: ProfileStorage;
+export interface AppServices {
+  readonly auth: AuthGateway;
+  readonly listUserSpaces: ListUserSpaces;
   readonly createSpace: CreateSpace;
   readonly joinSpace: JoinSpace;
-  readonly setProfileName: SetProfileName;
-}
-
-export interface AppServices extends OnboardingServices {
   readonly listItems: ListItems;
   readonly addItemFromCatalog: AddItemFromCatalog;
   readonly addManualItem: AddManualItem;
@@ -42,79 +38,116 @@ export interface AppServices extends OnboardingServices {
 }
 
 interface ContainerContextValue {
+  readonly user: AuthUser | null;
+  readonly authLoading: boolean;
+  readonly spaces: readonly SpaceSummary[];
   readonly spaceId: SpaceId | null;
   readonly profileName: string | null;
-  readonly services: AppServices | null;
-  readonly createSpace: () => SpaceId;
-  readonly joinSpace: (rawSpaceId: string) => SpaceId;
-  readonly setProfileName: (name: string) => void;
-  readonly leaveSpace: () => void;
+  readonly services: AppServices;
+  readonly selectSpace: (spaceId: SpaceId) => void;
+  readonly createSpace: (name: string) => Promise<SpaceId>;
+  readonly joinSpace: (rawSpaceId: string) => Promise<SpaceId>;
+  readonly signOut: () => Promise<void>;
 }
 
 const ContainerContext = createContext<ContainerContextValue | null>(null);
 
 interface ContainerProviderProps {
-  readonly onboarding: OnboardingServices;
-  readonly createAppServices: (spaceId: SpaceId) => AppServices;
+  readonly services: AppServices;
   readonly children: ReactNode;
 }
 
-export function ContainerProvider({
-  onboarding,
-  createAppServices,
-  children,
-}: ContainerProviderProps) {
-  const [spaceId, setSpaceId] = useState<SpaceId | null>(() =>
-    onboarding.spaceStorage.getSpaceId(),
-  );
-  const [profileName, setProfileNameState] = useState<string | null>(
-    () => onboarding.profileStorage.getProfile()?.name ?? null,
+export function ContainerProvider({ services, children }: ContainerProviderProps) {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [spaces, setSpaces] = useState<readonly SpaceSummary[]>([]);
+  const [spaceId, setSpaceId] = useState<SpaceId | null>(null);
+
+  const loadSpaces = useCallback(
+    async (userId: string) => {
+      const userSpaces = await services.listUserSpaces.execute(userId);
+      setSpaces(userSpaces);
+      setSpaceId((current) => {
+        if (current && userSpaces.some((s) => s.id === current)) {
+          return current;
+        }
+        return userSpaces[0]?.id ?? null;
+      });
+    },
+    [services],
   );
 
-  const services = useMemo(
-    () => (spaceId ? createAppServices(spaceId) : null),
-    [spaceId, createAppServices],
-  );
+  useEffect(() => {
+    let active = true;
+    services.auth
+      .getSession()
+      .then(async (sessionUser) => {
+        if (!active) return;
+        setUser(sessionUser);
+        if (sessionUser) {
+          await loadSpaces(sessionUser.id);
+        }
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false);
+      });
 
-  const createSpace = useCallback(() => {
-    const id = onboarding.createSpace.execute();
-    setSpaceId(id);
-    return id;
-  }, [onboarding]);
+    const unsubscribe = services.auth.onAuthStateChange((nextUser) => {
+      setUser(nextUser);
+      if (nextUser) {
+        void loadSpaces(nextUser.id);
+      } else {
+        setSpaces([]);
+        setSpaceId(null);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [services, loadSpaces]);
+
+  const createSpace = useCallback(
+    async (name: string) => {
+      if (!user) throw new Error('User not authenticated.');
+      const created = await services.createSpace.execute(name, user.id, user.displayName);
+      await loadSpaces(user.id);
+      setSpaceId(created.id);
+      return created.id;
+    },
+    [services, user, loadSpaces],
+  );
 
   const joinSpace = useCallback(
-    (rawSpaceId: string) => {
-      const id = onboarding.joinSpace.execute(rawSpaceId);
-      setSpaceId(id);
-      return id;
+    async (rawSpaceId: string) => {
+      if (!user) throw new Error('User not authenticated.');
+      const joinedId = await services.joinSpace.execute(rawSpaceId, user.id, user.displayName);
+      await loadSpaces(user.id);
+      setSpaceId(joinedId);
+      return joinedId;
     },
-    [onboarding],
+    [services, user, loadSpaces],
   );
 
-  const setProfileName = useCallback(
-    (name: string) => {
-      const profile = onboarding.setProfileName.execute(name);
-      setProfileNameState(profile.name);
-    },
-    [onboarding],
-  );
-
-  const leaveSpace = useCallback(() => {
-    onboarding.spaceStorage.clearSpaceId();
-    setSpaceId(null);
-  }, [onboarding]);
+  const signOut = useCallback(async () => {
+    await services.auth.signOut();
+  }, [services]);
 
   const value = useMemo<ContainerContextValue>(
     () => ({
+      user,
+      authLoading,
+      spaces,
       spaceId,
-      profileName,
+      profileName: user?.displayName ?? null,
       services,
+      selectSpace: setSpaceId,
       createSpace,
       joinSpace,
-      setProfileName,
-      leaveSpace,
+      signOut,
     }),
-    [spaceId, profileName, services, createSpace, joinSpace, setProfileName, leaveSpace],
+    [user, authLoading, spaces, spaceId, services, createSpace, joinSpace, signOut],
   );
 
   return <ContainerContext.Provider value={value}>{children}</ContainerContext.Provider>;

@@ -9,34 +9,37 @@ import { ExportItems } from '../../../application/use-cases/export-items';
 import { ImportItems } from '../../../application/use-cases/import-items';
 import { JoinSpace } from '../../../application/use-cases/join-space';
 import { ListItems } from '../../../application/use-cases/list-items';
+import { ListUserSpaces } from '../../../application/use-cases/list-user-spaces';
 import { MoveItemStatus } from '../../../application/use-cases/move-item-status';
 import { RateItem } from '../../../application/use-cases/rate-item';
 import { SearchCatalog } from '../../../application/use-cases/search-catalog';
-import { SetProfileName } from '../../../application/use-cases/set-profile-name';
 import { SubscribeToChanges } from '../../../application/use-cases/subscribe-to-changes';
 import { UpdateProgress } from '../../../application/use-cases/update-progress';
 import { createItem } from '../../../domain/entities/item';
 import { createSpaceId } from '../../../domain/value-objects/space-id';
 import {
   FixedClock,
+  InMemoryAuthGateway,
   InMemoryCatalogGateway,
   InMemoryChangeNotifier,
   InMemoryItemRepository,
-  InMemoryProfileStorage,
-  InMemorySpaceStorage,
+  InMemorySpaceRepository,
   SequentialIdGenerator,
 } from '../../../testing/fakes';
 import { App } from '../../app/App';
-import { AppServices, OnboardingServices } from '../../app/providers/ContainerProvider';
+import { AppServices } from '../../app/providers/ContainerProvider';
 
 const spaceId = createSpaceId('space_12345678901234567890');
 const now = new Date('2026-01-15T12:00:00.000Z');
 
 function setupApp(initialItems: ReturnType<typeof createItem>[] = []) {
-  const spaceStorage = new InMemorySpaceStorage();
-  spaceStorage.setSpaceId(spaceId);
-  const profileStorage = new InMemoryProfileStorage();
-  profileStorage.setProfile({ name: 'Ana' });
+  const auth = new InMemoryAuthGateway({
+    id: 'user-1',
+    email: 'ana@example.com',
+    displayName: 'Ana',
+  });
+  const spaceRepo = new InMemorySpaceRepository();
+  void spaceRepo.createSpace(spaceId, 'Casa', 'user-1');
 
   const repo = new InMemoryItemRepository();
   for (const item of initialItems) {
@@ -46,16 +49,11 @@ function setupApp(initialItems: ReturnType<typeof createItem>[] = []) {
   const clock = new FixedClock(now);
   const ids = new SequentialIdGenerator();
 
-  const onboarding: OnboardingServices = {
-    spaceStorage,
-    profileStorage,
-    createSpace: new CreateSpace(spaceStorage, ids),
-    joinSpace: new JoinSpace(spaceStorage),
-    setProfileName: new SetProfileName(profileStorage),
-  };
-
   const appServices: AppServices = {
-    ...onboarding,
+    auth,
+    listUserSpaces: new ListUserSpaces(spaceRepo),
+    createSpace: new CreateSpace(spaceRepo, ids),
+    joinSpace: new JoinSpace(spaceRepo),
     listItems: new ListItems(repo),
     addItemFromCatalog: new AddItemFromCatalog(repo, notifier, clock, ids),
     addManualItem: new AddManualItem(repo, notifier, clock, ids),
@@ -70,7 +68,7 @@ function setupApp(initialItems: ReturnType<typeof createItem>[] = []) {
     importItems: new ImportItems(repo, notifier, clock, ids),
   };
 
-  render(<App onboarding={onboarding} createAppServices={() => appServices} />);
+  render(<App services={appServices} />);
 }
 
 describe('WatchlistPage', () => {

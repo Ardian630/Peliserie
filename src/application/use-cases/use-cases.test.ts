@@ -7,7 +7,7 @@ import {
   InMemoryChangeNotifier,
   InMemoryItemRepository,
   InMemoryProfileStorage,
-  InMemorySpaceStorage,
+  InMemorySpaceRepository,
   SequentialIdGenerator,
 } from '../../testing/fakes';
 import { AddItemFromCatalog } from './add-item-from-catalog';
@@ -19,6 +19,7 @@ import { ExportItems } from './export-items';
 import { ImportItems } from './import-items';
 import { JoinSpace } from './join-space';
 import { ListItems } from './list-items';
+import { ListUserSpaces } from './list-user-spaces';
 import { MoveItemStatus } from './move-item-status';
 import { RateItem } from './rate-item';
 import { SearchCatalog } from './search-catalog';
@@ -128,21 +129,23 @@ describe('Application use cases', () => {
   });
 
   it('manages space, profile and change subscriptions', async () => {
-    const spaceStorage = new InMemorySpaceStorage();
+    const spaceRepo = new InMemorySpaceRepository();
     const profileStorage = new InMemoryProfileStorage();
     const ids = new SequentialIdGenerator();
     const notifier = new InMemoryChangeNotifier();
 
-    const createSpace = new CreateSpace(spaceStorage, ids);
-    const joinSpace = new JoinSpace(spaceStorage);
+    const createSpace = new CreateSpace(spaceRepo, ids);
+    const joinSpace = new JoinSpace(spaceRepo);
+    const listSpaces = new ListUserSpaces(spaceRepo);
     const setProfile = new SetProfileName(profileStorage);
     const subscribe = new SubscribeToChanges(notifier);
 
-    const created = createSpace.execute();
-    expect(spaceStorage.getSpaceId()).toBe(created);
+    const created = await createSpace.execute('Casa', 'user-1', 'Carlos');
+    expect(created.name).toBe('Casa');
 
-    const joined = joinSpace.execute('another_valid_space_id_12345');
-    expect(spaceStorage.getSpaceId()).toBe(joined);
+    const joined = await joinSpace.execute('another_valid_space_id_12345', 'user-1', 'Carlos');
+    const userSpaces = await listSpaces.execute('user-1');
+    expect(userSpaces).toHaveLength(2);
 
     const profile = setProfile.execute('  Carlos  ');
     expect(profile).toEqual({ name: 'Carlos' });

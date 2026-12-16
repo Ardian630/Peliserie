@@ -1,10 +1,12 @@
 import { CatalogItem } from '../application/dto';
+import { AuthGateway, AuthUser } from '../application/ports/auth-gateway';
 import { CatalogGateway } from '../application/ports/catalog-gateway';
 import { ChangeNotifier, Unsubscribe } from '../application/ports/change-notifier';
 import { Clock } from '../application/ports/clock';
 import { IdGenerator } from '../application/ports/id-generator';
 import { ItemRepository } from '../application/ports/item-repository';
 import { ProfileStorage } from '../application/ports/profile-storage';
+import { SpaceRepository, SpaceSummary } from '../application/ports/space-repository';
 import { SpaceStorage } from '../application/ports/space-storage';
 import { Item } from '../domain/entities/item';
 import { Profile } from '../domain/entities/profile';
@@ -124,5 +126,87 @@ export class SequentialIdGenerator implements IdGenerator {
   nextSpaceId(): string {
     this.counter += 1;
     return `space_${String(this.counter).padStart(18, '0')}`;
+  }
+}
+
+export class InMemoryAuthGateway implements AuthGateway {
+  private currentUser: AuthUser | null = null;
+  private listeners = new Set<(user: AuthUser | null) => void>();
+
+  constructor(initialUser: AuthUser | null = null) {
+    this.currentUser = initialUser;
+  }
+
+  async getSession(): Promise<AuthUser | null> {
+    return this.currentUser;
+  }
+
+  async signIn(email: string): Promise<AuthUser> {
+    this.currentUser = { id: 'user-1', email, displayName: email.split('@')[0] ?? 'User' };
+    this.notify();
+    return this.currentUser;
+  }
+
+  async signUp(email: string, _password: string, displayName: string): Promise<AuthUser> {
+    this.currentUser = { id: 'user-1', email, displayName };
+    this.notify();
+    return this.currentUser;
+  }
+
+  async signOut(): Promise<void> {
+    this.currentUser = null;
+    this.notify();
+  }
+
+  onAuthStateChange(callback: (user: AuthUser | null) => void): () => void {
+    this.listeners.add(callback);
+    return () => {
+      this.listeners.delete(callback);
+    };
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) {
+      listener(this.currentUser);
+    }
+  }
+}
+
+export class InMemorySpaceRepository implements SpaceRepository {
+  private spaces = new Map<string, SpaceSummary>();
+  private memberships = new Map<string, Set<string>>();
+
+  async listUserSpaces(userId: string): Promise<readonly SpaceSummary[]> {
+    const result: SpaceSummary[] = [];
+    for (const [spaceId, members] of this.memberships.entries()) {
+      if (members.has(userId)) {
+        const space = this.spaces.get(spaceId);
+        if (space) result.push(space);
+      }
+    }
+    return result;
+  }
+
+  async createSpace(
+    spaceId: SpaceId,
+    name: string,
+    userId: string,
+  ): Promise<SpaceSummary> {
+    const summary: SpaceSummary = { id: spaceId, name };
+    this.spaces.set(spaceId, summary);
+    this.memberships.set(spaceId, new Set([userId]));
+    return summary;
+  }
+
+  async joinSpace(spaceId: SpaceId, userId: string): Promise<void> {
+    if (!this.spaces.has(spaceId)) {
+      this.spaces.set(spaceId, { id: spaceId, name: 'Shared Space' });
+    }
+    let members = this.memberships.get(spaceId);
+    if (!members) {
+      members = new Set();
+      this.memberships.set(spaceId, members);
+    }
+    members.add(userId);
   }
 }

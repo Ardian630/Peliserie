@@ -1,43 +1,51 @@
 import { Check, Copy, Download, Film, LogOut, Upload } from 'lucide-react';
 import { ChangeEvent, useEffect, useRef, useState } from 'react';
 import { HashRouter, Navigate, Route, Routes, useParams } from 'react-router-dom';
-import { SpaceId } from '../../domain/value-objects/space-id';
 import { IconButton } from '../components/IconButton';
+import { AuthPage } from '../features/auth/AuthPage';
 import { OnboardingPage } from '../features/onboarding/OnboardingPage';
 import { WatchlistPage } from '../features/watchlist/WatchlistPage';
-import {
-  AppServices,
-  ContainerProvider,
-  OnboardingServices,
-  useContainer,
-} from './providers/ContainerProvider';
+import { AppServices, ContainerProvider, useContainer } from './providers/ContainerProvider';
 
 interface AppProps {
-  readonly onboarding: OnboardingServices;
-  readonly createAppServices: (spaceId: SpaceId) => AppServices;
+  readonly services: AppServices;
 }
 
 function JoinSpaceRoute() {
   const { spaceId } = useParams<{ spaceId: string }>();
-  const { joinSpace } = useContainer();
+  const { user, joinSpace } = useContainer();
 
   useEffect(() => {
-    if (spaceId) {
-      try {
-        joinSpace(spaceId);
-      } catch {
+    if (spaceId && user) {
+      void joinSpace(spaceId).catch(() => {
         // Invalid spaceId in URL; OnboardingPage will let the user retry.
-      }
+      });
     }
-  }, [spaceId, joinSpace]);
+  }, [spaceId, user, joinSpace]);
+
+  if (!user) {
+    return <AuthPage />;
+  }
 
   return <Navigate to="/" replace />;
 }
 
 function WorkspaceShell() {
-  const { spaceId, profileName, services, leaveSpace } = useContainer();
+  const { user, authLoading, spaceId, profileName, services, signOut } = useContainer();
   const [copied, setCopied] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  if (authLoading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-neutral-50 text-sm text-neutral-500 dark:bg-neutral-950 dark:text-neutral-400">
+        Cargando sesión...
+      </main>
+    );
+  }
+
+  if (!user) {
+    return <AuthPage />;
+  }
 
   if (!spaceId || !profileName) {
     return <OnboardingPage />;
@@ -56,7 +64,6 @@ function WorkspaceShell() {
   };
 
   const handleExport = async () => {
-    if (!services) return;
     const json = await services.exportItems.execute(spaceId);
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -69,7 +76,7 @@ function WorkspaceShell() {
 
   const handleImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (!file || !services) return;
+    if (!file) return;
     const text = await file.text();
     await services.importItems.execute(spaceId, text);
     event.target.value = '';
@@ -106,7 +113,7 @@ function WorkspaceShell() {
             <IconButton label="Copiar enlace de invitación" onClick={handleCopyInvite}>
               {copied ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
             </IconButton>
-            <IconButton label="Salir del espacio" onClick={leaveSpace}>
+            <IconButton label="Cerrar sesión" onClick={signOut}>
               <LogOut className="h-4 w-4" />
             </IconButton>
           </div>
@@ -133,9 +140,9 @@ function WorkspaceShell() {
   );
 }
 
-export function App({ onboarding, createAppServices }: AppProps) {
+export function App({ services }: AppProps) {
   return (
-    <ContainerProvider onboarding={onboarding} createAppServices={createAppServices}>
+    <ContainerProvider services={services}>
       <HashRouter>
         <Routes>
           <Route path="/join/:spaceId" element={<JoinSpaceRoute />} />
