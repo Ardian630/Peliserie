@@ -9,7 +9,7 @@ export class TmdbCatalogGateway implements CatalogGateway {
 
   constructor(
     private readonly apiKey: string,
-    private readonly fetchFn: typeof fetch = fetch,
+    private readonly fetchFn: typeof fetch = (input, init) => fetch(input, init),
   ) {}
 
   async search(query: string, signal?: AbortSignal): Promise<readonly CatalogItem[]> {
