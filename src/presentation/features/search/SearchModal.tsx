@@ -48,8 +48,9 @@ export function SearchModal({ open, onClose, onAdded, onOpenManual }: SearchModa
       .then((data) => {
         setResults(data);
       })
-      .catch((err) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+      .catch((err: unknown) => {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        console.error('Catalog search error:', err);
         setError('No se pudo buscar en el catálogo.');
       })
       .finally(() => {

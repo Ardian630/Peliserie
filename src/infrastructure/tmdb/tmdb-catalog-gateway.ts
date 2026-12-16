@@ -13,7 +13,8 @@ export class TmdbCatalogGateway implements CatalogGateway {
   ) {}
 
   async search(query: string, signal?: AbortSignal): Promise<readonly CatalogItem[]> {
-    if (!this.apiKey.trim()) {
+    const token = this.apiKey.trim();
+    if (!token) {
       return [];
     }
 
@@ -24,12 +25,17 @@ export class TmdbCatalogGateway implements CatalogGateway {
     }
 
     const url = new URL(`${TMDB_API_BASE}/search/multi`);
-    url.searchParams.set('api_key', this.apiKey);
     url.searchParams.set('query', query.trim());
     url.searchParams.set('language', 'es-ES');
     url.searchParams.set('include_adult', 'false');
 
-    const response = await this.fetchFn(url.toString(), { signal });
+    const isBearerToken = token.includes('.');
+    const headers: HeadersInit = isBearerToken ? { Authorization: `Bearer ${token}` } : {};
+    if (!isBearerToken) {
+      url.searchParams.set('api_key', token);
+    }
+
+    const response = await this.fetchFn(url.toString(), { signal, headers });
     if (!response.ok) {
       throw new Error(`TMDB search failed with status ${response.status}`);
     }
